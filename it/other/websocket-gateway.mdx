@@ -7,14 +7,14 @@ Il Gateway WebSocket ti consente di ricevere i dati del server ER:LC in tempo re
 
 ### Connessione
 
-**URL:** `wss://api.erlcrussia.com/v2/gateway`
+**URL:** `wss://api.erlcrussia.com/v3/gateway`
 
 Se ti connetti all'endpoint tramite protocollo HTTP standard (anziché WebSocket), verrà restituito un errore `426` con codice `5020`.
 
 ## Avvio rapido
 
 ```js
-const ws = new WebSocket('wss://api.erlcrussia.com/v2/gateway');
+const ws = new WebSocket('wss://api.erlcrussia.com/v3/gateway');
 
 ws.on('open', () => {
   console.log('Connesso al Gateway');
@@ -407,7 +407,7 @@ Per il controllo manuale della connessione, utilizza l'azione `ping`:
 ```js
 const WebSocket = require('ws');
 
-const ws = new WebSocket('wss://api.erlcrussia.com/v2/gateway');
+const ws = new WebSocket('wss://api.erlcrussia.com/v3/gateway');
 
 ws.on('open', () => {
   // 1. Autenticazione
