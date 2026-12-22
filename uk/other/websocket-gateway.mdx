@@ -3,26 +3,38 @@ title: "WebSocket Gateway"
 icon: "network-wired"
 ---
 
-WebSocket Gateway дозволяє отримувати дані сервера ER:LC у реальному часі без необхідності постійно опитувати REST API. Підключившись до шлюзу, ви можете підписатися на потрібні канали даних та отримувати оновлення автоматично.
+WebSocket Gateway дозволяє отримувати дані сервера ER:LC у реальному часі без необхідності постійно опитувати REST API. Підключившись до шлюзу, ви можете підписатися на канал даних `server` та отримувати оновлення автоматично.
 
 ### Підключення
 
-**URL:** `wss://api.erlcrussia.com/v2/gateway`
+**URL:** `wss://api.erlcrussia.com/v3/gateway`
 
-При підключенні до HTTP ендпоінта (не WebSocket) повертається помилка `426` з кодом `5020`.
+Підключення має бути WebSocket-апгрейдом; звичайний HTTP-запит без Upgrade handshake відхиляється.
 
 ## Швидкий старт
 
 ```js
-const ws = new WebSocket('wss://api.erlcrussia.com/v2/gateway');
+const ws = new WebSocket('wss://api.erlcrussia.com/v3/gateway');
 
 ws.on('open', () => {
-  console.log('Підключено до Gateway');
+  ws.send(JSON.stringify({ action: 'auth', token: 'your_ws_key' }));
 });
 
 ws.on('message', (data) => {
-  const message = JSON.parse(data.toString());
-  console.log('Отримано:', message);
+  const msg = JSON.parse(data.toString());
+
+  if (msg.code === 5127) {
+    console.log('Підключено до Gateway, clientId:', msg.clientId);
+  }
+
+  if (msg.code === 5128) {
+    // Підписуємося на канал server
+    ws.send(JSON.stringify({ action: 'subscribe', channel: 'server' }));
+  }
+
+  if (msg.channel === 'server' && msg.data) {
+    console.log('Дані сервера:', msg.data);
+  }
 });
 ```
 
@@ -30,9 +42,9 @@ ws.on('message', (data) => {
 
 1. **Підключення** — встановіть WebSocket з'єднання
 2. **Автентифікація** — надішліть `auth` з вашим токеном
-3. **Підписка** — підпишіться на потрібні канали через `subscribe`
-4. **Отримання даних** — отримуйте оновлення в реальному часі
-5. **Відписка** — відпишіться від каналів через `unsubscribe`
+3. **Підписка** — підпишіться на канал `server` через `subscribe`
+4. **Отримання даних** — отримуйте знімок кешу та оновлення в реальному часі з поля `data`
+5. **Відписка** — відпишіться від каналу через `unsubscribe`
 6. **Відключення** — закрийте з'єднання
 
 ---
@@ -43,7 +55,7 @@ ws.on('message', (data) => {
 
 ### Автентифікація
 
-Перше повідомлення, яке необхідно надіслати після підключення. Без автентифікації всі інші дії будуть відхилені.
+Перше повідомлення, яке необхідно надіслати після підключення. Автентифікація потрібна для `subscribe`; `unsubscribe` і `ping` працюють без неї.
 
 ```json
 {
@@ -57,41 +69,55 @@ ws.on('message', (data) => {
 ```json
 {
   "code": 5128,
-  "discord_id": "123456789",
+  "message": "Auth Success",
+  "serverId": "123456789",
   "timestamp": 1747267200000
 }
 ```
 
-Після успішної автентифікації автоматично надсилається знімок кешу (якщо доступний).
+Знімок кешу після автентифікації не надсилається — він приходить лише після `subscribe` на канал `server`.
 
 ---
 
 ## Підписка на канали
 
-Підпишіться на один або кілька каналів даних.
+Підпишіться на канал даних `server`. Ім'я каналу чутливе до регістру: використовуйте нижній регістр.
 
 ```json
 {
   "action": "subscribe",
-  "channels": ["Server", "Players", "Queue"]
+  "channel": "server"
 }
 ```
 
-Також підтримується одиночний канал через поле `channel`:
-
-```json
-{
-  "action": "subscribe",
-  "channel": "Staff"
-}
-```
+Поле `channels` з масивом імен каналів також приймається.
 
 ### Відповідь
+
+Підписка підтверджується окремим повідомленням на кожен канал:
 
 ```json
 {
   "code": 5131,
-  "channels": ["Staff"]
+  "channel": "server"
+}
+```
+
+Одразу після підтвердження підписки на `server`, якщо в кеші є знімок для вашого сервера, приходить повідомлення зі знімком:
+
+```json
+{
+  "channel": "server",
+  "data": {
+    "Name": "MRP | ER:LC Russia",
+    "OwnerId": "123456789",
+    "CoOwnerIds": ["987654321"],
+    "CurrentPlayers": 42,
+    "MaxPlayers": 100,
+    "JoinKey": "abc123",
+    "AccVerifiedReq": true,
+    "TeamBalance": false
+  }
 }
 ```
 
@@ -102,8 +128,7 @@ ws.on('message', (data) => {
 ```json
 {
   "code": 5130,
-  "channel": "Staff",
-  "message": "Access to channel \"Staff\" is forbidden"
+  "message": "Subscription denied for channel: staff"
 }
 ```
 
@@ -116,32 +141,22 @@ ws.on('message', (data) => {
 ```json
 {
   "action": "unsubscribe",
-  "channels": ["Queue", "KillLogs"]
+  "channel": "server"
 }
 ```
 
+Поле `channels` з масивом імен також приймається.
+
 ### Відповідь
+
+Відписка підтверджується окремим повідомленням на кожен канал:
 
 ```json
 {
   "code": 5132,
-  "channels": ["Queue", "KillLogs"]
+  "channel": "server"
 }
 ```
-
----
-
-## Отримання кешу
-
-Запитайте поточний знімок кешу для ваших підписок.
-
-```json
-{
-  "action": "get_cache"
-}
-```
-
-Повертає дані лише для каналів, на які ви підписані.
 
 ---
 
@@ -170,22 +185,17 @@ ws.on('message', (data) => {
 
 | Канал | Опис |
 | --- | --- |
-| `Server` | Інформація про сервер: назва, власник, гравці, ключ підключення |
-| `Players` | Список гравців на сервері |
-| `Staff` | Список персоналу сервера |
-| `Queue` | Дані черги очікування |
-| `JoinLogs` | Логи входів/виходів гравців |
-| `KillLogs` | Логи вбивств |
-| `CommandLogs` | Логи команд |
-| `ModCalls` | Модераційні виклики |
-| `EmergencyCalls` | Екстрені виклики |
-| `Vehicles` | Інформація про транспорт |
+| `server` | Дані сервера ER:LC — єдиний канал, яким у поточній реалізації надходять дані |
+
+Підписка на інші імена каналів може підтвердитися кодом `5131`, але broadcast-повідомлення за ними не надсилаються. Підписуйтеся саме на `server` у нижньому регістрі.
 
 ---
 
-## Структура даних каналів
+## Структура даних
 
-### `Server`
+Корисне навантаження міститься в полі `data`.
+
+### `server`
 
 ```json
 {
@@ -197,130 +207,6 @@ ws.on('message', (data) => {
   "JoinKey": "abc123",
   "AccVerifiedReq": true,
   "TeamBalance": false
-}
-```
-
-### `Players`
-
-```json
-{
-  "Players": [
-    {
-      "Name": "PlayerName",
-      "RoleId": 1,
-      "Team": "Police"
-    }
-  ]
-}
-```
-
-### `Staff`
-
-```json
-{
-  "Staff": [
-    {
-      "Name": "StaffName",
-      "Role": "Supervisor",
-      "DiscordId": "123456789"
-    }
-  ]
-}
-```
-
-### `Queue`
-
-```json
-{
-  "Queue": [
-    {
-      "Name": "WaitingPlayer",
-      "Position": 1
-    }
-  ]
-}
-```
-
-### `JoinLogs`
-
-```json
-{
-  "JoinLogs": [
-    {
-      "PlayerName": "PlayerName",
-      "Action": "join",
-      "Timestamp": 1747267200000
-    }
-  ]
-}
-```
-
-### `KillLogs`
-
-```json
-{
-  "KillLogs": [
-    {
-      "Killer": "Player1",
-      "Victim": "Player2",
-      "Timestamp": 1747267200000
-    }
-  ]
-}
-```
-
-### `CommandLogs`
-
-```json
-{
-  "CommandLogs": [
-    {
-      "PlayerName": "PlayerName",
-      "Command": ":kill Player2",
-      "Timestamp": 1747267200000
-    }
-  ]
-}
-```
-
-### `ModCalls`
-
-```json
-{
-  "ModCalls": [
-    {
-      "Caller": "PlayerName",
-      "Reason": "Порушення правил",
-      "Timestamp": 1747267200000
-    }
-  ]
-}
-```
-
-### `EmergencyCalls`
-
-```json
-{
-  "EmergencyCalls": [
-    {
-      "Caller": "PlayerName",
-      "Type": "emergency",
-      "Timestamp": 1747267200000
-    }
-  ]
-}
-```
-
-### `Vehicles`
-
-```json
-{
-  "Vehicles": [
-    {
-      "Name": "Police Car",
-      "Position": { "x": 0, "y": 0, "z": 0 }
-    }
-  ]
 }
 ```
 
@@ -340,51 +226,65 @@ ws.on('message', (data) => {
 }
 ```
 
-### Оновлення кешу
+### Оновлення даних
 
-При зміні даних сервера всім підписаним клієнтам надсилається оновлений знімок:
-
-```json
-{
-  "Name": "MRP | ER:LC Russia",
-  "CurrentPlayers": 43,
-  "Players": [...],
-  "Queue": [...]
-}
-```
-
-> Дані повертаються тільки для каналів, на які підписаний клієнт.
-
-### Порожній кеш
-
-Якщо кеш недоступний:
+При зміні даних сервера всім підписникам каналу `server` надсилається повідомлення з корисним навантаженням у полі `data`:
 
 ```json
 {
-  "code": 5133,
+  "channel": "server",
+  "serverId": "123456789",
+  "data": {
+    "Name": "MRP | ER:LC Russia",
+    "OwnerId": "123456789",
+    "CoOwnerIds": ["987654321"],
+    "CurrentPlayers": 43,
+    "MaxPlayers": 100,
+    "JoinKey": "abc123",
+    "AccVerifiedReq": true,
+    "TeamBalance": false
+  },
   "timestamp": 1747267200000
 }
 ```
 
-### Порожній знімок
+> Дані надходять лише каналом `server`. Корисне навантаження лежить у `msg.data`, а не в корені повідомлення.
 
-Якщо кеш є, але немає даних для ваших підписок:
-
-```json
-{
-  "code": 5134,
-  "timestamp": 1747267200000
+```js
+if (msg.channel === 'server' && msg.data) {
+  console.log('Сервер:', msg.data.Name, 'Гравців:', msg.data.CurrentPlayers);
 }
 ```
 
 ### Помилка
 
+Повідомлення про помилку містить `code` і `message`:
+
 ```json
 {
   "code": 5101,
-  "message": "Unknown action: invalid_action"
+  "message": "Invalid Message Format"
 }
 ```
+
+---
+
+## Коди повідомлень
+
+| Код | Значення |
+| --- | --- |
+| `5127` | З'єднання встановлено (`clientId`, `timestamp`) |
+| `5128` | Автентифікація успішна (`message`, `serverId`, `timestamp`) |
+| `5129` | Відповідь на `ping` (`timestamp`) |
+| `5131` | Підписку підтверджено (`channel`) |
+| `5132` | Відписку підтверджено (`channel`) |
+| `5130` | Підписку заборонено (`message`: `Subscription denied for channel: <channel>`) |
+| `5101` | Некоректний формат повідомлення, наприклад битий JSON (`message`) |
+| `5102` | Не передано токен (`message`) |
+| `5107` | Дія до автентифікації (`message`) |
+| `5108` | Невірний токен (`message`) |
+| `5109` | З'єднання заблоковано (`message`) |
+| `5163` | API-токени користувачів вимкнено; сервер закриває з'єднання (`message`) |
 
 ---
 
@@ -407,7 +307,7 @@ ws.on('message', (data) => {
 ```js
 const WebSocket = require('ws');
 
-const ws = new WebSocket('wss://api.erlcrussia.com/v2/gateway');
+const ws = new WebSocket('wss://api.erlcrussia.com/v3/gateway');
 
 ws.on('open', () => {
   // 1. Автентифікація
@@ -426,24 +326,24 @@ ws.on('message', (data) => {
       break;
 
     case 5128:
-      console.log('Автентифікація успішна');
-      // 2. Підписка на канали
+      console.log('Автентифікація успішна, serverId:', msg.serverId);
+      // 2. Підписка на канал server
       ws.send(JSON.stringify({
         action: 'subscribe',
-        channels: ['Server', 'Players', 'Queue', 'JoinLogs']
+        channel: 'server'
       }));
       break;
 
     case 5131:
-      console.log('Підписки:', msg.channels);
+      console.log('Підписка активна:', msg.channel);
+      break;
+
+    case 5132:
+      console.log('Підписку скасовано:', msg.channel);
       break;
 
     case 5130:
-      console.warn('Відмовлено в каналі:', msg.channel);
-      break;
-
-    case 5133:
-      console.log('Кеш порожній');
+      console.warn('Відмовлено в підписці:', msg.message);
       break;
 
     case 5129:
@@ -455,11 +355,10 @@ ws.on('message', (data) => {
         console.error('Помилка:', msg.code, msg.message);
         break;
       }
-      // Оновлення даних
-      if (msg.Name) console.log('Сервер:', msg.Name, 'Гравців:', msg.CurrentPlayers);
-      if (msg.Players) console.log('Гравці:', msg.Players.length);
-      if (msg.Queue) console.log('Черга:', msg.Queue.length);
-      if (msg.JoinLogs) console.log('Лог входу:', msg.JoinLogs);
+      // Знімок після subscribe або оновлення даних
+      if (msg.channel === 'server' && msg.data) {
+        console.log('Сервер:', msg.data.Name, 'Гравців:', msg.data.CurrentPlayers);
+      }
       break;
   }
 });

@@ -3,26 +3,38 @@ title: "WebSocket Gateway"
 icon: "network-wired"
 ---
 
-The WebSocket Gateway allows you to receive ER:LC server data in real time without the need to continuously poll the REST API. By connecting to the gateway, you can subscribe to the data channels you're interested in and receive updates automatically.
+The WebSocket Gateway allows you to receive ER:LC server data in real time without the need to continuously poll the REST API. By connecting to the gateway, you can subscribe to the `server` data channel and receive updates automatically.
 
 ### Connection
 
-**URL:** `wss://api.erlcrussia.com/v2/gateway`
+**URL:** `wss://api.erlcrussia.com/v3/gateway`
 
-When connecting to the HTTP endpoint (not WebSocket), a `426` error with code `5020` is returned.
+The connection must be a WebSocket upgrade; a plain HTTP request without the Upgrade handshake is rejected.
 
 ## Quick Start
 
 ```js
-const ws = new WebSocket('wss://api.erlcrussia.com/v2/gateway');
+const ws = new WebSocket('wss://api.erlcrussia.com/v3/gateway');
 
 ws.on('open', () => {
-  console.log('Connected to Gateway');
+  ws.send(JSON.stringify({ action: 'auth', token: 'your_ws_key' }));
 });
 
 ws.on('message', (data) => {
-  const message = JSON.parse(data.toString());
-  console.log('Received:', message);
+  const msg = JSON.parse(data.toString());
+
+  if (msg.code === 5127) {
+    console.log('Connected to Gateway, clientId:', msg.clientId);
+  }
+
+  if (msg.code === 5128) {
+    // Subscribe to the server channel
+    ws.send(JSON.stringify({ action: 'subscribe', channel: 'server' }));
+  }
+
+  if (msg.channel === 'server' && msg.data) {
+    console.log('Server data:', msg.data);
+  }
 });
 ```
 
@@ -30,9 +42,9 @@ ws.on('message', (data) => {
 
 1. **Connect** — establish a WebSocket connection
 2. **Authenticate** — send `auth` with your token
-3. **Subscribe** — subscribe to desired channels via `subscribe`
-4. **Receive Data** — get real-time updates
-5. **Unsubscribe** — unsubscribe from channels via `unsubscribe`
+3. **Subscribe** — subscribe to the `server` channel via `subscribe`
+4. **Receive Data** — get the cache snapshot and real-time updates from the `data` field
+5. **Unsubscribe** — unsubscribe from the channel via `unsubscribe`
 6. **Disconnect** — close the connection
 
 ---
@@ -43,7 +55,7 @@ All messages are sent in JSON format with an `action` field.
 
 ### Authentication
 
-The first message that must be sent after connecting. Without authentication, all other actions will be rejected.
+The first message that must be sent after connecting. Authentication is required for `subscribe`; `unsubscribe` and `ping` work without authentication.
 
 ```json
 {
@@ -57,41 +69,55 @@ The first message that must be sent after connecting. Without authentication, al
 ```json
 {
   "code": 5128,
-  "discord_id": "123456789",
+  "message": "Auth Success",
+  "serverId": "123456789",
   "timestamp": 1747267200000
 }
 ```
 
-After successful authentication, a cache snapshot is automatically sent (if available).
+A cache snapshot is not sent after authentication — it arrives only after `subscribe` to the `server` channel.
 
 ---
 
 ## Channel Subscription
 
-Subscribe to one or more data channels.
+Subscribe to the `server` data channel. Channel names are case-sensitive: use lowercase.
 
 ```json
 {
   "action": "subscribe",
-  "channels": ["Server", "Players", "Queue"]
+  "channel": "server"
 }
 ```
 
-Single channel via `channel` field is also supported:
-
-```json
-{
-  "action": "subscribe",
-  "channel": "Staff"
-}
-```
+The `channels` field with an array of channel names is also accepted.
 
 ### Response
+
+Each channel is confirmed with its own message:
 
 ```json
 {
   "code": 5131,
-  "channels": ["Staff"]
+  "channel": "server"
+}
+```
+
+Immediately after the `server` subscription is confirmed, a snapshot message is sent if the cache has one for your server:
+
+```json
+{
+  "channel": "server",
+  "data": {
+    "Name": "MRP | ER:LC Russia",
+    "OwnerId": "123456789",
+    "CoOwnerIds": ["987654321"],
+    "CurrentPlayers": 42,
+    "MaxPlayers": 100,
+    "JoinKey": "abc123",
+    "AccVerifiedReq": true,
+    "TeamBalance": false
+  }
 }
 ```
 
@@ -102,8 +128,7 @@ If you don't have access to a specific channel:
 ```json
 {
   "code": 5130,
-  "channel": "Staff",
-  "message": "Access to channel \"Staff\" is forbidden"
+  "message": "Subscription denied for channel: staff"
 }
 ```
 
@@ -116,32 +141,22 @@ Unsubscribe from channels you no longer need.
 ```json
 {
   "action": "unsubscribe",
-  "channels": ["Queue", "KillLogs"]
+  "channel": "server"
 }
 ```
 
+The `channels` field with an array of names is also accepted.
+
 ### Response
+
+Each channel is confirmed with its own message:
 
 ```json
 {
   "code": 5132,
-  "channels": ["Queue", "KillLogs"]
+  "channel": "server"
 }
 ```
-
----
-
-## Cache Retrieval
-
-Request the current cache snapshot for your subscriptions.
-
-```json
-{
-  "action": "get_cache"
-}
-```
-
-Returns data only for channels you are subscribed to.
 
 ---
 
@@ -170,22 +185,17 @@ Connection check.
 
 | Channel | Description |
 | --- | --- |
-| `Server` | Server info: name, owner, players, join key |
-| `Players` | List of players on the server |
-| `Staff` | Server staff list |
-| `Queue` | Queue data |
-| `JoinLogs` | Player join/leave logs |
-| `KillLogs` | Kill logs |
-| `CommandLogs` | Command logs |
-| `ModCalls` | Moderator calls |
-| `EmergencyCalls` | Emergency calls |
-| `Vehicles` | Vehicle information |
+| `server` | ER:LC server data — the only channel that delivers data in the current implementation |
+
+A subscription to other channel names may be acknowledged with code `5131`, but no broadcast messages are sent for them. Subscribe to lowercase `server`.
 
 ---
 
-## Channel Data Structure
+## Data Structure
 
-### `Server`
+The payload is inside the `data` field.
+
+### `server`
 
 ```json
 {
@@ -197,130 +207,6 @@ Connection check.
   "JoinKey": "abc123",
   "AccVerifiedReq": true,
   "TeamBalance": false
-}
-```
-
-### `Players`
-
-```json
-{
-  "Players": [
-    {
-      "Name": "PlayerName",
-      "RoleId": 1,
-      "Team": "Police"
-    }
-  ]
-}
-```
-
-### `Staff`
-
-```json
-{
-  "Staff": [
-    {
-      "Name": "StaffName",
-      "Role": "Supervisor",
-      "DiscordId": "123456789"
-    }
-  ]
-}
-```
-
-### `Queue`
-
-```json
-{
-  "Queue": [
-    {
-      "Name": "WaitingPlayer",
-      "Position": 1
-    }
-  ]
-}
-```
-
-### `JoinLogs`
-
-```json
-{
-  "JoinLogs": [
-    {
-      "PlayerName": "PlayerName",
-      "Action": "join",
-      "Timestamp": 1747267200000
-    }
-  ]
-}
-```
-
-### `KillLogs`
-
-```json
-{
-  "KillLogs": [
-    {
-      "Killer": "Player1",
-      "Victim": "Player2",
-      "Timestamp": 1747267200000
-    }
-  ]
-}
-```
-
-### `CommandLogs`
-
-```json
-{
-  "CommandLogs": [
-    {
-      "PlayerName": "PlayerName",
-      "Command": ":kill Player2",
-      "Timestamp": 1747267200000
-    }
-  ]
-}
-```
-
-### `ModCalls`
-
-```json
-{
-  "ModCalls": [
-    {
-      "Caller": "PlayerName",
-      "Reason": "Rule violation",
-      "Timestamp": 1747267200000
-    }
-  ]
-}
-```
-
-### `EmergencyCalls`
-
-```json
-{
-  "EmergencyCalls": [
-    {
-      "Caller": "PlayerName",
-      "Type": "emergency",
-      "Timestamp": 1747267200000
-    }
-  ]
-}
-```
-
-### `Vehicles`
-
-```json
-{
-  "Vehicles": [
-    {
-      "Name": "Police Car",
-      "Position": { "x": 0, "y": 0, "z": 0 }
-    }
-  ]
 }
 ```
 
@@ -340,51 +226,65 @@ Sent immediately after the connection is established:
 }
 ```
 
-### Cache Update
+### Data Update
 
-When server data changes, an updated snapshot is sent to all subscribed clients:
-
-```json
-{
-  "Name": "MRP | ER:LC Russia",
-  "CurrentPlayers": 43,
-  "Players": [...],
-  "Queue": [...]
-}
-```
-
-> Data is returned only for channels the client is subscribed to.
-
-### Empty Cache
-
-If the cache is unavailable:
+When server data changes, every subscriber to the `server` channel receives a message with the payload in `data`:
 
 ```json
 {
-  "code": 5133,
+  "channel": "server",
+  "serverId": "123456789",
+  "data": {
+    "Name": "MRP | ER:LC Russia",
+    "OwnerId": "123456789",
+    "CoOwnerIds": ["987654321"],
+    "CurrentPlayers": 43,
+    "MaxPlayers": 100,
+    "JoinKey": "abc123",
+    "AccVerifiedReq": true,
+    "TeamBalance": false
+  },
   "timestamp": 1747267200000
 }
 ```
 
-### Empty Snapshot
+> Data is delivered only on the `server` channel. The payload is inside `msg.data`, not at the top level of the message.
 
-If the cache exists but there is no data for your subscriptions:
-
-```json
-{
-  "code": 5134,
-  "timestamp": 1747267200000
+```js
+if (msg.channel === 'server' && msg.data) {
+  console.log('Server:', msg.data.Name, 'Players:', msg.data.CurrentPlayers);
 }
 ```
 
 ### Error
 
+An error message contains `code` and `message`:
+
 ```json
 {
   "code": 5101,
-  "message": "Unknown action: invalid_action"
+  "message": "Invalid Message Format"
 }
 ```
+
+---
+
+## Message Codes
+
+| Code | Meaning |
+| --- | --- |
+| `5127` | Connection established (`clientId`, `timestamp`) |
+| `5128` | Authentication successful (`message`, `serverId`, `timestamp`) |
+| `5129` | Reply to `ping` (`timestamp`) |
+| `5131` | Subscription confirmed (`channel`) |
+| `5132` | Unsubscription confirmed (`channel`) |
+| `5130` | Subscription denied (`message`: `Subscription denied for channel: <channel>`) |
+| `5101` | Invalid message format, e.g. broken JSON (`message`) |
+| `5102` | Token missing (`message`) |
+| `5107` | Action sent before authentication (`message`) |
+| `5108` | Invalid token (`message`) |
+| `5109` | Connection blocked (`message`) |
+| `5163` | User API tokens are disabled; the server closes the connection (`message`) |
 
 ---
 
@@ -407,7 +307,7 @@ For manual connection checking, use the `ping` action:
 ```js
 const WebSocket = require('ws');
 
-const ws = new WebSocket('wss://api.erlcrussia.com/v2/gateway');
+const ws = new WebSocket('wss://api.erlcrussia.com/v3/gateway');
 
 ws.on('open', () => {
   // 1. Authentication
@@ -426,24 +326,24 @@ ws.on('message', (data) => {
       break;
 
     case 5128:
-      console.log('Authentication successful');
-      // 2. Subscribe to channels
+      console.log('Authentication successful, serverId:', msg.serverId);
+      // 2. Subscribe to the server channel
       ws.send(JSON.stringify({
         action: 'subscribe',
-        channels: ['Server', 'Players', 'Queue', 'JoinLogs']
+        channel: 'server'
       }));
       break;
 
     case 5131:
-      console.log('Subscriptions:', msg.channels);
+      console.log('Subscription active:', msg.channel);
+      break;
+
+    case 5132:
+      console.log('Subscription removed:', msg.channel);
       break;
 
     case 5130:
-      console.warn('Denied channel:', msg.channel);
-      break;
-
-    case 5133:
-      console.log('Cache empty');
+      console.warn('Subscription denied:', msg.message);
       break;
 
     case 5129:
@@ -455,11 +355,10 @@ ws.on('message', (data) => {
         console.error('Error:', msg.code, msg.message);
         break;
       }
-      // Data update
-      if (msg.Name) console.log('Server:', msg.Name, 'Players:', msg.CurrentPlayers);
-      if (msg.Players) console.log('Players:', msg.Players.length);
-      if (msg.Queue) console.log('Queue:', msg.Queue.length);
-      if (msg.JoinLogs) console.log('Join log:', msg.JoinLogs);
+      // Snapshot after subscribe or a data update
+      if (msg.channel === 'server' && msg.data) {
+        console.log('Server:', msg.data.Name, 'Players:', msg.data.CurrentPlayers);
+      }
       break;
   }
 });

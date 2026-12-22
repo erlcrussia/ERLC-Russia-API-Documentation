@@ -3,26 +3,38 @@ title: "Gateway WebSocket"
 icon: "network-wired"
 ---
 
-Il Gateway WebSocket ti consente di ricevere i dati del server ER:LC in tempo reale senza la necessità di effettuare continuamente richieste di polling all'API REST. Connettendoti al gateway, puoi iscriverti ai canali di dati di tuo interesse e ricevere gli aggiornamenti automaticamente.
+Il Gateway WebSocket ti consente di ricevere i dati del server ER:LC in tempo reale senza la necessità di effettuare continuamente richieste di polling all'API REST. Connettendoti al gateway, puoi iscriverti al canale di dati `server` e ricevere gli aggiornamenti automaticamente.
 
 ### Connessione
 
-**URL:** `wss://api.erlcrussia.com/v2/gateway`
+**URL:** `wss://api.erlcrussia.com/v3/gateway`
 
-Se ti connetti all'endpoint tramite protocollo HTTP standard (anziché WebSocket), verrà restituito un errore `426` con codice `5020`.
+La connessione deve essere un upgrade WebSocket; una normale richiesta HTTP senza handshake Upgrade viene rifiutata.
 
 ## Avvio rapido
 
 ```js
-const ws = new WebSocket('wss://api.erlcrussia.com/v2/gateway');
+const ws = new WebSocket('wss://api.erlcrussia.com/v3/gateway');
 
 ws.on('open', () => {
-  console.log('Connesso al Gateway');
+  ws.send(JSON.stringify({ action: 'auth', token: 'your_ws_key' }));
 });
 
 ws.on('message', (data) => {
-  const message = JSON.parse(data.toString());
-  console.log('Ricevuto:', message);
+  const msg = JSON.parse(data.toString());
+
+  if (msg.code === 5127) {
+    console.log('Connesso al Gateway, clientId:', msg.clientId);
+  }
+
+  if (msg.code === 5128) {
+    // Iscrizione al canale server
+    ws.send(JSON.stringify({ action: 'subscribe', channel: 'server' }));
+  }
+
+  if (msg.channel === 'server' && msg.data) {
+    console.log('Dati del server:', msg.data);
+  }
 });
 ```
 
@@ -30,9 +42,9 @@ ws.on('message', (data) => {
 
 1. **Connessione** — stabilire una connessione WebSocket
 2. **Autenticazione** — inviare il messaggio `auth` con il tuo token
-3. **Iscrizione** — iscriversi ai canali desiderati tramite `subscribe`
-4. **Ricezione Dati** — ricevere aggiornamenti in tempo reale
-5. **Annullamento Iscrizione** — disiscriversi dai canali tramite `unsubscribe`
+3. **Iscrizione** — iscriversi al canale `server` tramite `subscribe`
+4. **Ricezione Dati** — ricevere lo snapshot della cache e gli aggiornamenti in tempo reale dal campo `data`
+5. **Annullamento Iscrizione** — disiscriversi dal canale tramite `unsubscribe`
 6. **Disconnessione** — chiudere la connessione
 
 ---
@@ -43,7 +55,7 @@ Tutti i messaggi vengono inviati in formato JSON con un campo `action`.
 
 ### Autenticazione
 
-Il primo messaggio che deve essere inviato dopo la connessione. Senza autenticazione, tutte le altre azioni verranno rifiutate.
+Il primo messaggio che deve essere inviato dopo la connessione. L'autenticazione è necessaria per `subscribe`; `unsubscribe` e `ping` funzionano senza autenticazione.
 
 ```json
 {
@@ -57,41 +69,55 @@ Il primo messaggio che deve essere inviato dopo la connessione. Senza autenticaz
 ```json
 {
   "code": 5128,
-  "discord_id": "123456789",
+  "message": "Auth Success",
+  "serverId": "123456789",
   "timestamp": 1747267200000
 }
 ```
 
-Dopo un'autenticazione riuscita, viene inviato automaticamente uno snapshot della cache (se disponibile).
+Dopo l'autenticazione non viene inviato alcuno snapshot della cache: arriva solo dopo `subscribe` al canale `server`.
 
 ---
 
 ## Iscrizione ai canali
 
-Iscriviti a uno o più canali di dati.
+Iscriviti al canale di dati `server`. I nomi dei canali distinguono maiuscole e minuscole: usa minuscole.
 
 ```json
 {
   "action": "subscribe",
-  "channels": ["Server", "Players", "Queue"]
+  "channel": "server"
 }
 ```
 
-È supportato anche il singolo canale tramite il campo `channel`:
-
-```json
-{
-  "action": "subscribe",
-  "channel": "Staff"
-}
-```
+È accettato anche il campo `channels` con un array di nomi di canale.
 
 ### Risposta
+
+Ogni canale viene confermato con un proprio messaggio:
 
 ```json
 {
   "code": 5131,
-  "channels": ["Staff"]
+  "channel": "server"
+}
+```
+
+Subito dopo la conferma dell'iscrizione a `server`, se la cache dispone di uno snapshot per il tuo server, viene inviato un messaggio con lo snapshot:
+
+```json
+{
+  "channel": "server",
+  "data": {
+    "Name": "MRP | ER:LC Russia",
+    "OwnerId": "123456789",
+    "CoOwnerIds": ["987654321"],
+    "CurrentPlayers": 42,
+    "MaxPlayers": 100,
+    "JoinKey": "abc123",
+    "AccVerifiedReq": true,
+    "TeamBalance": false
+  }
 }
 ```
 
@@ -102,8 +128,7 @@ Se non disponi dell'accesso a un canale specifico:
 ```json
 {
   "code": 5130,
-  "channel": "Staff",
-  "message": "Access to channel \"Staff\" is forbidden"
+  "message": "Subscription denied for channel: staff"
 }
 ```
 
@@ -116,32 +141,22 @@ Disiscriviti dai canali di cui non hai più bisogno.
 ```json
 {
   "action": "unsubscribe",
-  "channels": ["Queue", "KillLogs"]
+  "channel": "server"
 }
 ```
 
+È accettato anche il campo `channels` con un array di nomi.
+
 ### Risposta
+
+Ogni canale viene confermato con un proprio messaggio:
 
 ```json
 {
   "code": 5132,
-  "channels": ["Queue", "KillLogs"]
+  "channel": "server"
 }
 ```
-
----
-
-## Recupero della cache
-
-Richiedi lo snapshot corrente della cache per le tue iscrizioni.
-
-```json
-{
-  "action": "get_cache"
-}
-```
-
-Restituisce i dati solo per i canali a cui sei iscritto.
 
 ---
 
@@ -170,22 +185,17 @@ Verifica dello stato della connessione.
 
 | Canale | Descrizione |
 | --- | --- |
-| `Server` | Informazioni sul server: nome, proprietario, giocatori, chiave di accesso |
-| `Players` | Elenco dei giocatori sul server |
-| `Staff` | Elenco dello staff del server |
-| `Queue` | Dati della coda di attesa |
-| `JoinLogs` | Log di ingresso e uscita dei giocatori |
-| `KillLogs` | Log delle uccisioni |
-| `CommandLogs` | Log dei comandi eseguiti |
-| `ModCalls` | Chiamate ai moderatori |
-| `EmergencyCalls` | Chiamate di emergenza |
-| `Vehicles` | Informazioni sui veicoli |
+| `server` | Dati del server ER:LC — l'unico canale che consegna dati nell'implementazione attuale |
+
+Un'iscrizione ad altri nomi di canale può essere confermata con il codice `5131`, ma non vengono inviati messaggi broadcast per essi. Iscriviti a `server` in minuscolo.
 
 ---
 
-## Struttura dei dati dei canali
+## Struttura dei dati
 
-### `Server`
+Il payload si trova nel campo `data`.
+
+### `server`
 
 ```json
 {
@@ -197,130 +207,6 @@ Verifica dello stato della connessione.
   "JoinKey": "abc123",
   "AccVerifiedReq": true,
   "TeamBalance": false
-}
-```
-
-### `Players`
-
-```json
-{
-  "Players": [
-    {
-      "Name": "PlayerName",
-      "RoleId": 1,
-      "Team": "Police"
-    }
-  ]
-}
-```
-
-### `Staff`
-
-```json
-{
-  "Staff": [
-    {
-      "Name": "StaffName",
-      "Role": "Supervisor",
-      "DiscordId": "123456789"
-    }
-  ]
-}
-```
-
-### `Queue`
-
-```json
-{
-  "Queue": [
-    {
-      "Name": "WaitingPlayer",
-      "Position": 1
-    }
-  ]
-}
-```
-
-### `JoinLogs`
-
-```json
-{
-  "JoinLogs": [
-    {
-      "PlayerName": "PlayerName",
-      "Action": "join",
-      "Timestamp": 1747267200000
-    }
-  ]
-}
-```
-
-### `KillLogs`
-
-```json
-{
-  "KillLogs": [
-    {
-      "Killer": "Player1",
-      "Victim": "Player2",
-      "Timestamp": 1747267200000
-    }
-  ]
-}
-```
-
-### `CommandLogs`
-
-```json
-{
-  "CommandLogs": [
-    {
-      "PlayerName": "PlayerName",
-      "Command": ":kill Player2",
-      "Timestamp": 1747267200000
-    }
-  ]
-}
-```
-
-### `ModCalls`
-
-```json
-{
-  "ModCalls": [
-    {
-      "Caller": "PlayerName",
-      "Reason": "Rule violation",
-      "Timestamp": 1747267200000
-    }
-  ]
-}
-```
-
-### `EmergencyCalls`
-
-```json
-{
-  "EmergencyCalls": [
-    {
-      "Caller": "PlayerName",
-      "Type": "emergency",
-      "Timestamp": 1747267200000
-    }
-  ]
-}
-```
-
-### `Vehicles`
-
-```json
-{
-  "Vehicles": [
-    {
-      "Name": "Police Car",
-      "Position": { "x": 0, "y": 0, "z": 0 }
-    }
-  ]
 }
 ```
 
@@ -340,51 +226,65 @@ Inviato immediatamente dopo aver stabilito la connessione:
 }
 ```
 
-### Aggiornamento cache
+### Aggiornamento dati
 
-Quando i dati del server cambiano, viene inviato uno snapshot aggiornato a tutti i client iscritti:
-
-```json
-{
-  "Name": "MRP | ER:LC Russia",
-  "CurrentPlayers": 43,
-  "Players": [...],
-  "Queue": [...]
-}
-```
-
-> I dati vengono restituiti solo per i canali a cui il client è iscritto.
-
-### Cache vuota
-
-Se la cache non è disponibile:
+Quando i dati del server cambiano, tutti gli iscritti al canale `server` ricevono un messaggio con il payload in `data`:
 
 ```json
 {
-  "code": 5133,
+  "channel": "server",
+  "serverId": "123456789",
+  "data": {
+    "Name": "MRP | ER:LC Russia",
+    "OwnerId": "123456789",
+    "CoOwnerIds": ["987654321"],
+    "CurrentPlayers": 43,
+    "MaxPlayers": 100,
+    "JoinKey": "abc123",
+    "AccVerifiedReq": true,
+    "TeamBalance": false
+  },
   "timestamp": 1747267200000
 }
 ```
 
-### Snapshot vuoto
+> I dati arrivano solo sul canale `server`. Il payload si trova in `msg.data`, non alla radice del messaggio.
 
-Se la cache esiste ma non ci sono dati per le tue iscrizioni:
-
-```json
-{
-  "code": 5134,
-  "timestamp": 1747267200000
+```js
+if (msg.channel === 'server' && msg.data) {
+  console.log('Server:', msg.data.Name, 'Giocatori:', msg.data.CurrentPlayers);
 }
 ```
 
 ### Errore
 
+Un messaggio di errore contiene `code` e `message`:
+
 ```json
 {
   "code": 5101,
-  "message": "Unknown action: invalid_action"
+  "message": "Invalid Message Format"
 }
 ```
+
+---
+
+## Codici dei messaggi
+
+| Codice | Significato |
+| --- | --- |
+| `5127` | Connessione stabilita (`clientId`, `timestamp`) |
+| `5128` | Autenticazione riuscita (`message`, `serverId`, `timestamp`) |
+| `5129` | Risposta a `ping` (`timestamp`) |
+| `5131` | Iscrizione confermata (`channel`) |
+| `5132` | Annullamento iscrizione confermato (`channel`) |
+| `5130` | Iscrizione negata (`message`: `Subscription denied for channel: <channel>`) |
+| `5101` | Formato del messaggio non valido, ad es. JSON non valido (`message`) |
+| `5102` | Token mancante (`message`) |
+| `5107` | Azione prima dell'autenticazione (`message`) |
+| `5108` | Token non valido (`message`) |
+| `5109` | Connessione bloccata (`message`) |
+| `5163` | I token API utente sono disabilitati; il server chiude la connessione (`message`) |
 
 ---
 
@@ -407,7 +307,7 @@ Per il controllo manuale della connessione, utilizza l'azione `ping`:
 ```js
 const WebSocket = require('ws');
 
-const ws = new WebSocket('wss://api.erlcrussia.com/v2/gateway');
+const ws = new WebSocket('wss://api.erlcrussia.com/v3/gateway');
 
 ws.on('open', () => {
   // 1. Autenticazione
@@ -426,24 +326,24 @@ ws.on('message', (data) => {
       break;
 
     case 5128:
-      console.log('Autenticazione riuscita');
-      // 2. Iscrizione ai canali
+      console.log('Autenticazione riuscita, serverId:', msg.serverId);
+      // 2. Iscrizione al canale server
       ws.send(JSON.stringify({
         action: 'subscribe',
-        channels: ['Server', 'Players', 'Queue', 'JoinLogs']
+        channel: 'server'
       }));
       break;
 
     case 5131:
-      console.log('Iscrizioni attive:', msg.channels);
+      console.log('Iscrizione attiva:', msg.channel);
+      break;
+
+    case 5132:
+      console.log('Iscrizione annullata:', msg.channel);
       break;
 
     case 5130:
-      console.warn('Canale negato:', msg.channel);
-      break;
-
-    case 5133:
-      console.log('Cache vuota');
+      console.warn('Iscrizione negata:', msg.message);
       break;
 
     case 5129:
@@ -455,11 +355,10 @@ ws.on('message', (data) => {
         console.error('Errore:', msg.code, msg.message);
         break;
       }
-      // Aggiornamento dati
-      if (msg.Name) console.log('Server:', msg.Name, 'Giocatori:', msg.CurrentPlayers);
-      if (msg.Players) console.log('Giocatori:', msg.Players.length);
-      if (msg.Queue) console.log('Coda:', msg.Queue.length);
-      if (msg.JoinLogs) console.log('Log accessi:', msg.JoinLogs);
+      // Snapshot dopo subscribe o aggiornamento dati
+      if (msg.channel === 'server' && msg.data) {
+        console.log('Server:', msg.data.Name, 'Giocatori:', msg.data.CurrentPlayers);
+      }
       break;
   }
 });

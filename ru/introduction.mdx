@@ -27,7 +27,7 @@ API ER:LC Россия даёт доступ к данным и функциям
 </Steps>
 
 <Note>
-  Старые версии. API V2 работает. API V1 устарел: все его маршруты, кроме `GET /v1/erlc/server/bans`, отвечают ошибкой `5028`. Новые интеграции пишите на V3.
+  Старые версии. API V2 на `api.erlcrussia.com` устарел: его обслуживает `legacyDeprecationMiddleware`. API V1 тоже устарел: ошибкой `5028` отвечают все маршруты, кроме OpenAI-совместимых `/v1/chat*`, `/v1/models*`, `/v1/audio/speech`, `/v1/audio/transcriptions` и `/v1/realtime`. Новые интеграции пишите на V3.
 </Note>
 
 Не пишете код? Посмотрите [сервисы партнёров](/ru/api-clients): они уже работают с API.

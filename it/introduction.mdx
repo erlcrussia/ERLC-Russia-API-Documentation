@@ -27,7 +27,7 @@ L'API di ER:LC Russia dà accesso ai dati e alle funzioni del progetto: server E
 </Steps>
 
 <Note>
-  Versioni precedenti. L'API V2 funziona ancora. L'API V1 è deprecata: tutti i suoi percorsi tranne `GET /v1/erlc/server/bans` rispondono con l'errore `5028`. Crea le nuove integrazioni sulla V3.
+  Versioni precedenti. L'API V2 su `api.erlcrussia.com` è deprecata: è servita da `legacyDeprecationMiddleware`. Anche l'API V1 è deprecata: tutti i percorsi tranne quelli compatibili con OpenAI `/v1/chat*`, `/v1/models*`, `/v1/audio/speech`, `/v1/audio/transcriptions` e `/v1/realtime` rispondono con l'errore `5028`. Crea le nuove integrazioni sulla V3.
 </Note>
 
 Non scrivi codice? Guarda i [servizi dei partner](/it/api-clients): funzionano già con l'API.

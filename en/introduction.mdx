@@ -27,7 +27,7 @@ The ER:LC Russia API gives access to project data and features: ER:LC game serve
 </Steps>
 
 <Note>
-  Older versions. API V2 still works. API V1 is deprecated: all its routes except `GET /v1/erlc/server/bans` respond with error `5028`. Build new integrations on V3.
+  Older versions. API V2 on `api.erlcrussia.com` is deprecated: it is served by `legacyDeprecationMiddleware`. API V1 is deprecated too: every route except the OpenAI-compatible `/v1/chat*`, `/v1/models*`, `/v1/audio/speech`, `/v1/audio/transcriptions` and `/v1/realtime` responds with error `5028`. Build new integrations on V3.
 </Note>
 
 Not a developer? Check the [partner services](/en/api-clients): they already work with the API.
