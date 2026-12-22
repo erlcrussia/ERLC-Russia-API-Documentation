@@ -55,7 +55,7 @@ All messages are sent in JSON format with an `action` field.
 
 ### Authentication
 
-The first message that must be sent after connecting. Without authentication, all other actions will be rejected.
+The first message that must be sent after connecting. Authentication is required for `subscribe`; `unsubscribe` and `ping` work without authentication.
 
 ```json
 {
@@ -284,6 +284,7 @@ An error message contains `code` and `message`:
 | `5107` | Action sent before authentication (`message`) |
 | `5108` | Invalid token (`message`) |
 | `5109` | Connection blocked (`message`) |
+| `5163` | User API tokens are disabled; the server closes the connection (`message`) |
 
 ---
 
